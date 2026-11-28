@@ -38,3 +38,8 @@
   }
   .mobile-close-btn:hover { color: white; }
 }
+
+.nav-sub{display:grid;gap:4px;padding-left:18px;margin-top:-2px}
+.nav-sub-item{border:0;background:transparent;color:#9eb0ca;text-align:left;display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:8px;font-size:13px;font-weight:500;transition:.15s}
+.nav-sub-item:hover{background:#203653;color:#fff}
+.nav-sub-item.active{background:var(--blue);color:#fff;box-shadow:0 4px 12px #0b153333}

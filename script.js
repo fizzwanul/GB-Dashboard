@@ -89,6 +89,22 @@ function sortTasks(tasks, sortOption) {
   if (!tasks || !Array.isArray(tasks)) return [];
   const list = tasks.map((t, idx) => ({ ...t, _origIndex: idx }));
 
+  if (sortOption === "regional-komisariat") {
+    const rank = { regional: 1, komisariat: 2, local: 3 };
+    return list.sort((a, b) => {
+      const diff = rank[getProkerScopeType(a)] - rank[getProkerScopeType(b)];
+      return diff !== 0 ? diff : a._origIndex - b._origIndex;
+    });
+  }
+
+  if (sortOption === "komisariat-regional") {
+    const rank = { komisariat: 1, regional: 2, local: 3 };
+    return list.sort((a, b) => {
+      const diff = rank[getProkerScopeType(a)] - rank[getProkerScopeType(b)];
+      return diff !== 0 ? diff : a._origIndex - b._origIndex;
+    });
+  }
+
   if (sortOption === "regional-komisariat-local" || sortOption === "global-regional-local") {
     const rank = { regional: 1, komisariat: 2, local: 3 };
     return list.sort((a, b) => {
@@ -318,6 +334,11 @@ function applyRolePermissions() {
     const page = b.dataset.page;
     b.style.display = guest && page !== "members" ? "none" : "";
   });
+  const tasksSubNav = $("#tasksSubNav");
+  if (tasksSubNav) tasksSubNav.style.display = guest ? "none" : "grid";
+  $$(".nav-sub-item").forEach(b => {
+    b.style.display = guest ? "none" : "";
+  });
   const membersNav = $('.nav-item[data-page="members"]');
   if (membersNav) membersNav.lastChild.textContent = guest ? " Cari Anggota" : " Monitoring Anggota";
 
@@ -490,13 +511,52 @@ function badge(status) {
   return `<span class="badge badge-${cls}">${esc(status || "—")}</span>`;
 }
 
-function renderEvidenceLinks(evidenceStr) {
-  if (!evidenceStr) return "—";
-  const links = String(evidenceStr).split("\n").filter(l => l.trim().length > 0);
-  return links.map((url, idx) => {
-    let clean = url.trim();
-    return /^https?:\/\//i.test(clean) ? `<a href="${esc(clean)}" target="_blank" rel="noopener">Bukti ${idx + 1} ↗</a>` : esc(clean);
-  }).join("<br>");
+function renderEvidenceLinks(evidenceStr, prokerId = "", namaTugas = "") {
+  const rawEvidence = String(evidenceStr || "").trim();
+  if (!rawEvidence || rawEvidence === "-" || rawEvidence === "—" || rawEvidence.toLowerCase() === "null") {
+    return "—";
+  }
+
+  const lines = rawEvidence.split("\n").map(l => l.trim()).filter(l => l.length > 0);
+  if (lines.length === 0) return "—";
+
+  const urlItems = [];
+  const textItems = [];
+  let urlCount = 0;
+
+  lines.forEach(line => {
+    if (/^https?:\/\//i.test(line)) {
+      urlCount++;
+      urlItems.push(`<a href="${esc(line)}" target="_blank" rel="noopener">Bukti ${urlCount} ↗</a>`);
+    } else {
+      textItems.push(line);
+    }
+  });
+
+  if (textItems.length === 0) {
+    return urlItems.join("<br>");
+  }
+
+  const needsCrop = textItems.length > 1 || textItems[0].length > 45;
+  let textHtml = "";
+  if (needsCrop) {
+    if (!window._prokerEvidences) window._prokerEvidences = {};
+    window._prokerEvidences[prokerId] = { title: namaTugas, raw: rawEvidence };
+    const firstText = textItems[0];
+    const snippet = firstText.length > 35
+      ? firstText.substring(0, 35) + "..."
+      : (firstText + (textItems.length > 1 ? "..." : ""));
+    textHtml = `
+      <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">
+        <span>${esc(snippet)}</span>
+        <button class="mini-btn" type="button" style="padding:3px 7px;font-size:10px;" onclick="openEvidenceModal('${esc(prokerId)}')">Cek Bukti</button>
+      </div>
+    `;
+  } else {
+    textHtml = esc(textItems[0]);
+  }
+
+  return urlItems.length > 0 ? `${urlItems.join("<br>")}<br>${textHtml}` : textHtml;
 }
 
 // === 4. HALAMAN DASHBOARD & MONITORING TUGAS ===
@@ -569,6 +629,7 @@ function taskRow(t) {
   }
 
   if (!window._prokerNotes) window._prokerNotes = {};
+  if (!window._prokerEvidences) window._prokerEvidences = {};
   let catatanHTML = "—";
   const rawCatatan = t.catatan || t.Catatan || "";
   const cleanCatatan = String(rawCatatan).trim();
@@ -605,16 +666,29 @@ function taskRow(t) {
         </div>
       </td>
       <td>${esc(tenggatTampil)}</td>
-      <td>${renderEvidenceLinks(linkBukti)}</td>
+      <td>${renderEvidenceLinks(linkBukti, prokerId, namaTugas)}</td>
       <td>${catatanHTML}</td>
       <td>${actionsHTML}</td>
     </tr>
   `;
 }
 
-function tasksPage() {
+function renderTasksView(mode) {
+  const isCross = mode === "cross";
   const rawTasks = globalData.tasks || [];
-  const sortedTasks = sortTasks(rawTasks, prokerSortOption);
+  const filteredTasks = rawTasks.filter(t => {
+    const scopeType = getProkerScopeType(t);
+    return isCross ? (scopeType === "regional" || scopeType === "komisariat") : scopeType === "local";
+  });
+
+  const allowedSorts = isCross
+    ? ["default", "regional-komisariat", "komisariat-regional", "progres-desc", "progres-asc"]
+    : ["default", "progres-desc", "progres-asc"];
+  if (!allowedSorts.includes(prokerSortOption)) {
+    prokerSortOption = "default";
+  }
+
+  const sortedTasks = sortTasks(filteredTasks, prokerSortOption);
   const rows = sortedTasks.map(taskRow).join("");
 
   const roleLower = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : "";
@@ -626,28 +700,50 @@ function tasksPage() {
     addBtn = `<button class="btn btn-primary" onclick="handleAddProkerPrompt()">+ Tambah Proker Baru</button>`;
   }
 
+  const sortOptionsHTML = isCross
+    ? `
+      <option value="default" ${prokerSortOption === 'default' ? 'selected' : ''}>Standar</option>
+      <option value="regional-komisariat" ${prokerSortOption === 'regional-komisariat' ? 'selected' : ''}>Regional → Komisariat</option>
+      <option value="komisariat-regional" ${prokerSortOption === 'komisariat-regional' ? 'selected' : ''}>Komisariat → Regional</option>
+      <option value="progres-desc" ${prokerSortOption === 'progres-desc' ? 'selected' : ''}>Progres Tertinggi → Terendah</option>
+      <option value="progres-asc" ${prokerSortOption === 'progres-asc' ? 'selected' : ''}>Progres Terendah → Tertinggi</option>
+    `
+    : `
+      <option value="default" ${prokerSortOption === 'default' ? 'selected' : ''}>Standar</option>
+      <option value="progres-desc" ${prokerSortOption === 'progres-desc' ? 'selected' : ''}>Progres Tertinggi → Terendah</option>
+      <option value="progres-asc" ${prokerSortOption === 'progres-asc' ? 'selected' : ''}>Progres Terendah → Tertinggi</option>
+    `;
+
   const sortControls = `
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <div style="display:flex;align-items:center;gap:6px">
         <label for="prokerSortSelect" style="font-size:0.82em;font-weight:600;color:var(--text-muted);white-space:nowrap;">Urutan:</label>
         <select id="prokerSortSelect" class="select" onchange="handleSortProker(this.value)" style="padding:6px 10px;font-size:0.85em;border-radius:6px;">
-          <option value="default" ${prokerSortOption === 'default' ? 'selected' : ''}>Standar</option>
-          <option value="regional-komisariat-local" ${(prokerSortOption === 'regional-komisariat-local' || prokerSortOption === 'global-regional-local') ? 'selected' : ''}>Regional → Komisariat → Lokal</option>
-          <option value="local-regional-komisariat" ${(prokerSortOption === 'local-regional-komisariat' || prokerSortOption === 'local-regional-global') ? 'selected' : ''}>Lokal → Regional → Komisariat</option>
-          <option value="progres-desc" ${prokerSortOption === 'progres-desc' ? 'selected' : ''}>Progres Tertinggi → Terendah</option>
-          <option value="progres-asc" ${prokerSortOption === 'progres-asc' ? 'selected' : ''}>Progres Terendah → Tertinggi</option>
+          ${sortOptionsHTML}
         </select>
       </div>
       ${addBtn}
     </div>
   `;
 
-  return `
-    ${head("DATA & MONITORING", "Monitoring Tugas", "Pantau tugas, progres, bukti, dan catatan situasi khusus.", sortControls)}
-    <section class="panel">
-      <div class="notice">
+  const divLabel = DIVISION_LABELS[currentDivision] || currentDivision;
+  const pageTitle = isCross ? "Regional & Komisariat" : "Proker Divisi";
+  const pageSub = isCross
+    ? "Pantau program kerja Regional dan Komisariat (Global) lintas divisi."
+    : `Pantau program kerja lokal divisi ${divLabel}, progres, bukti, dan catatan situasi khusus.`;
+  const noticeHTML = isCross
+    ? `<div class="notice">
         <strong>Catatan Cakupan:</strong> Proker <strong>Regional</strong> dan <strong>Komisariat (Global)</strong> ditampilkan lintas divisi untuk pemantauan bersama, dan bukan otomatis menjadi tanggung jawab khusus divisi yang sedang dipilih.
-      </div>
+      </div>`
+    : "";
+  const emptyText = isCross
+    ? "Belum ada proker Regional atau Komisariat terdaftar."
+    : `Belum ada proker lokal terdaftar untuk divisi ${esc(divLabel)}.`;
+
+  return `
+    ${head("MONITORING TUGAS", pageTitle, pageSub, sortControls)}
+    <section class="panel">
+      ${noticeHTML}
       <div class="table-wrap">
         <table>
           <thead>
@@ -664,11 +760,19 @@ function tasksPage() {
               <th>Aksi</th>
             </tr>
           </thead>
-          <tbody>${rows || '<tr><td colspan="10" class="empty-cell">Belum ada proker terdaftar.</td></tr>'}</tbody>
+          <tbody>${rows || `<tr><td colspan="10" class="empty-cell">${emptyText}</td></tr>`}</tbody>
         </table>
       </div>
-      </section>
+    </section>
   `;
+}
+
+function tasksLocalPage() {
+  return renderTasksView("local");
+}
+
+function tasksCrossPage() {
+  return renderTasksView("cross");
 }
 
 // === 5. HALAMAN ANGGOTA & DETAIL PROFIL (DENGAN TRACKER TAB) ===
@@ -933,10 +1037,46 @@ function openNoteModal(prokerId, namaTugas) {
   const modal = $("#noteDetailModal");
   if (!modal) return;
   const note = (window._prokerNotes && window._prokerNotes[prokerId]) || "Tidak ada catatan.";
+  const eyebrowEl = $("#noteModalEyebrow");
   const titleEl = $("#noteModalTitle");
   const bodyEl = $("#noteModalBody");
+  if (eyebrowEl) eyebrowEl.textContent = "CATATAN PROKER";
   if (titleEl) titleEl.textContent = `Catatan: ${namaTugas} (${prokerId})`;
   if (bodyEl) bodyEl.textContent = note;
+  modal.showModal();
+}
+
+function openEvidenceModal(prokerId) {
+  const modal = $("#noteDetailModal");
+  if (!modal) return;
+  const entry = (window._prokerEvidences && window._prokerEvidences[prokerId]) || { title: prokerId, raw: "" };
+  const eyebrowEl = $("#noteModalEyebrow");
+  const titleEl = $("#noteModalTitle");
+  const bodyEl = $("#noteModalBody");
+
+  if (eyebrowEl) eyebrowEl.textContent = "DETAIL BUKTI";
+  if (titleEl) titleEl.textContent = `Bukti: ${entry.title || prokerId} (${prokerId})`;
+  if (bodyEl) {
+    bodyEl.replaceChildren();
+    const lines = String(entry.raw || "").split("\n").map(l => l.trim()).filter(l => l.length > 0);
+    if (lines.length === 0) {
+      bodyEl.textContent = "Tidak ada bukti.";
+    } else {
+      lines.forEach((line, idx) => {
+        if (idx > 0) bodyEl.appendChild(document.createElement("br"));
+        if (/^https?:\/\//i.test(line)) {
+          const link = document.createElement("a");
+          link.href = line;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = line;
+          bodyEl.appendChild(link);
+        } else {
+          bodyEl.appendChild(document.createTextNode(line));
+        }
+      });
+    }
+  }
   modal.showModal();
 }
 
@@ -1003,6 +1143,19 @@ function handleAddProkerPrompt() {
     return;
   }
   $("#addProkerForm")?.reset();
+  const scopeSelect = $("#addProkerScope");
+  if (scopeSelect) {
+    if (currentPage === "tasks-cross") {
+      scopeSelect.innerHTML = `
+        <option value="regional">Regional (PR - Korwil &amp; BI)</option>
+        <option value="komisariat">Komisariat (PKOM - Tingkat Komisariat)</option>
+      `;
+      scopeSelect.value = "regional";
+    } else {
+      scopeSelect.innerHTML = `<option value="local">Lokal (Divisi)</option>`;
+      scopeSelect.value = "local";
+    }
+  }
   const scopeContainer = $("#addProkerScopeContainer");
   if (scopeContainer) {
     scopeContainer.style.display = (isAdmin || isKoord) ? "block" : "none";
@@ -1158,20 +1311,25 @@ const pageRender = {
   overview,
   members: membersPage,
   "member-detail": memberDetailPage,
-  tasks: tasksPage
+  tasks: tasksLocalPage,
+  "tasks-local": tasksLocalPage,
+  "tasks-cross": tasksCrossPage
 };
 
 function render() {
   // Guest hanya boleh melihat pencarian anggota & profil
   if (isGuest() && !["members", "member-detail"].includes(currentPage)) currentPage = "members";
+  if (currentPage === "tasks") currentPage = "tasks-local";
   const fn = pageRender[currentPage] || overview;
   $("#content").innerHTML = fn();
-  $$(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.page === (currentPage === "member-detail" ? "members" : currentPage)));
+  const activeNavPage = currentPage === "member-detail" ? "members" : currentPage;
+  $$(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.page === activeNavPage));
+  $$(".nav-sub-item").forEach(b => b.classList.toggle("active", b.dataset.page === activeNavPage));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 function go(page) {
-  currentPage = page;
+  currentPage = page === "tasks" ? "tasks-local" : page;
   render();
   $("#sidebar")?.classList.remove("open");
 }
