@@ -12,6 +12,8 @@ let isFetching = false;
 let currentFetchDivision = null; // Untuk mencegah race condition
 let selectedMemberId = null;
 let memberQuery = "";
+let taskQuery = "";
+let taskStatusFilter = "all";
 let sessionGeneration = 0;
 
 const DIVISION_LABELS = {
@@ -242,6 +244,8 @@ async function handleCredentialResponse(response) {
       currentFetchDivision = null;
       globalData = { members: [], tasks: [], dashboard: [], allMembers: [] };
       selectedMemberId = null;
+      taskQuery = "";
+      taskStatusFilter = "all";
       if (window.currentTrackerData) window.currentTrackerData = [];
 
       currentUser = res.user;
@@ -300,6 +304,8 @@ function handleLogout() {
   currentPage = "members";
   selectedMemberId = null;
   memberQuery = "";
+  taskQuery = "";
+  taskStatusFilter = "all";
   currentDivision = "pendidikan";
   currentFetchDivision = null;
   isFetching = false;
@@ -560,18 +566,135 @@ function renderEvidenceLinks(evidenceStr, prokerId = "", namaTugas = "") {
 }
 
 // === 4. HALAMAN DASHBOARD & MONITORING TUGAS ===
+function getLocalTodayISO() {
+  const tzOffset = new Date().getTimezoneOffset() * 60000;
+  return new Date(Date.now() - tzOffset).toISOString().split("T")[0];
+}
+
+function getProkerDueDate(t) {
+  let raw = t.tenggat || t.tenggatWaktu || "";
+  if (raw instanceof Date && !isNaN(raw)) {
+    const tzOffset = raw.getTimezoneOffset() * 60000;
+    return new Date(raw.getTime() - tzOffset).toISOString().split("T")[0];
+  }
+  let str = String(raw).trim();
+  if (str.includes("T")) str = str.split("T")[0].trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(str) ? str : "";
+}
+
+function isProkerOverdue(t, todayISO = getLocalTodayISO()) {
+  const status = t.status || "Belum Mulai";
+  if (status === "Selesai") return false;
+  const dueDate = getProkerDueDate(t);
+  return Boolean(dueDate && dueDate < todayISO);
+}
+
+function renderScopeBadge(t) {
+  const scopeType = getProkerScopeType(t);
+  if (scopeType === "regional") {
+    return '<span class="badge badge-purple">Regional</span>';
+  }
+  if (scopeType === "komisariat") {
+    return '<span class="badge badge-blue">Komisariat (Global)</span>';
+  }
+  const rawDiv = String(t.divisi || currentDivision || "").trim();
+  const localDivLabel = DIVISION_LABELS[rawDiv.toLowerCase()] || rawDiv || DIVISION_LABELS[currentDivision] || currentDivision;
+  return `<span class="badge badge-gray">Lokal · ${esc(localDivLabel)}</span>`;
+}
+
+function renderDueDateCell(t, todayISO = getLocalTodayISO()) {
+  let tenggatTampil = t.tenggat || t.tenggatWaktu || "-";
+  if (String(tenggatTampil).includes("T")) tenggatTampil = String(tenggatTampil).split("T")[0];
+  const dueDate = getProkerDueDate(t);
+  const display = dueDate || String(tenggatTampil || "-").trim() || "-";
+  if (isProkerOverdue(t, todayISO)) {
+    return `<span class="due-wrap"><span class="due-overdue">${esc(display)}</span><span class="badge badge-red">Lewat Tenggat</span></span>`;
+  }
+  return esc(display);
+}
+
+function openTaskFromOverview(targetPage) {
+  taskQuery = "";
+  taskStatusFilter = "all";
+  go(targetPage);
+}
+
 function overview() {
   const tasks = globalData.tasks || [];
   const members = globalData.members || [];
-  const done = tasks.filter(t => t.status === "Selesai").length;
+  const todayISO = getLocalTodayISO();
+  const divLabel = DIVISION_LABELS[currentDivision] || currentDivision;
+
+  const localTasks = tasks.filter(t => getProkerScopeType(t) === "local");
+  const crossTasks = tasks.filter(t => {
+    const s = getProkerScopeType(t);
+    return s === "regional" || s === "komisariat";
+  });
+  const localDone = localTasks.filter(t => t.status === "Selesai").length;
+  const crossDone = crossTasks.filter(t => t.status === "Selesai").length;
+  const localOverdue = localTasks.filter(t => isProkerOverdue(t, todayISO)).length;
+  const localAttention = localTasks.filter(t => (t.status || "Belum Mulai") === "Terkendala" || isProkerOverdue(t, todayISO)).length;
+
+  const priorityList = localTasks
+    .filter(t => (t.status || "Belum Mulai") !== "Selesai")
+    .filter(t => (t.status || "Belum Mulai") === "Terkendala" || Boolean(getProkerDueDate(t)))
+    .map((t, idx) => ({ task: t, idx, due: getProkerDueDate(t), overdue: isProkerOverdue(t, todayISO), stuck: (t.status || "Belum Mulai") === "Terkendala" }))
+    .sort((a, b) => {
+      if (a.overdue !== b.overdue) return a.overdue ? -1 : 1;
+      if (a.due && b.due && a.due !== b.due) return a.due.localeCompare(b.due);
+      if (Boolean(a.due) !== Boolean(b.due)) return a.due ? -1 : 1;
+      if (a.stuck !== b.stuck) return a.stuck ? -1 : 1;
+      return a.idx - b.idx;
+    })
+    .slice(0, 8);
+
+  const priorityRows = priorityList.map(({ task: t }) => {
+    const prokerId = t.iDProker || t.idProker || t.IDProker || t.id || "";
+    const namaTugas = t.namaProgramKerja || t.namaProker || t.namaTugas || t.nama || "-";
+    return `
+      <tr>
+        <td><strong>${esc(prokerId)}</strong></td>
+        <td>${esc(namaTugas)}</td>
+        <td>${renderScopeBadge(t)}</td>
+        <td>${badge(t.status || "Belum Mulai")}</td>
+        <td>${renderDueDateCell(t, todayISO)}</td>
+        <td><button class="mini-btn" type="button" onclick="openTaskFromOverview('tasks-local')">Lihat</button></td>
+      </tr>
+    `;
+  }).join("");
 
   return `
-    ${head("OVERVIEW", "Dashboard", `Monitoring Divisi ${currentDivision.toUpperCase()}`)}
+    ${head("OVERVIEW", "Dashboard", `Ringkasan monitoring divisi ${divLabel}`)}
     <div class="stats-grid">
       ${stat("Total Anggota", members.length, "♙", "blue", "Anggota terdaftar")}
-      ${stat("Total Proker", tasks.length, "▤", "purple", "Program kerja")}
-      ${stat("Proker Selesai", done, "▥", "green", "Telah selesai")}
+      ${stat("Proker Divisi", localTasks.length, "▤", "purple", `${localDone} selesai · Lokal`)}
+      ${stat("Perlu Perhatian (Divisi)", localAttention, "!", "orange", `${localOverdue} lewat tenggat`)}
+      ${stat("Regional & Komisariat", crossTasks.length, "▥", "green", `Lintas divisi · ${crossDone} selesai`)}
     </div>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Tenggat Terdekat &amp; Perlu Perhatian</h2>
+          <p>Prioritas proker divisi aktif yang lewat tenggat, berstatus terkendala, atau mendekati tenggat waktu.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Nama Tugas</th>
+              <th>Cakupan</th>
+              <th>Status</th>
+              <th>Tenggat</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody>${priorityRows || '<tr><td colspan="6" class="empty-cell">Belum ada proker divisi yang memerlukan perhatian.</td></tr>'}</tbody>
+        </table>
+      </div>
+    </section>
   `;
 }
 
@@ -580,13 +703,9 @@ function taskRow(t) {
   const namaTugas = t.namaProgramKerja || t.namaProker || t.namaTugas || t.nama || "-";
   const picTugas = t.pIC || t.penanggungJawab || t.pj || "-";
   const linkBukti = t.linkBuktiUtama || t.bukti || t.linkBukti || "";
-  const hasBukti = Boolean(linkBukti);
 
   let rawProgres = Number(t.progres || t.Progres || t['%Progres'] || 0);
   const progresNum = (rawProgres > 0 && rawProgres <= 1) ? Math.round(rawProgres * 100) : rawProgres;
-
-  let tenggatTampil = t.tenggat || t.tenggatWaktu || "-";
-  if (String(tenggatTampil).includes('T')) tenggatTampil = tenggatTampil.split('T')[0];
 
   const isAdmin = isCurrentUserAdmin();
   const isAudit = isCurrentUserAudit();
@@ -616,17 +735,7 @@ function taskRow(t) {
     `;
   }
 
-  const scopeType = getProkerScopeType(t);
-  let scopeBadge = "";
-  if (scopeType === "regional") {
-    scopeBadge = '<span class="badge badge-purple">Regional</span>';
-  } else if (scopeType === "komisariat") {
-    scopeBadge = '<span class="badge badge-blue">Komisariat (Global)</span>';
-  } else {
-    const rawDiv = String(t.divisi || currentDivision || "").trim();
-    const localDivLabel = DIVISION_LABELS[rawDiv.toLowerCase()] || rawDiv || DIVISION_LABELS[currentDivision] || currentDivision;
-    scopeBadge = `<span class="badge badge-gray">Lokal · ${esc(localDivLabel)}</span>`;
-  }
+  const scopeBadge = renderScopeBadge(t);
 
   if (!window._prokerNotes) window._prokerNotes = {};
   if (!window._prokerEvidences) window._prokerEvidences = {};
@@ -665,7 +774,7 @@ function taskRow(t) {
           ${progresNum}%
         </div>
       </td>
-      <td>${esc(tenggatTampil)}</td>
+      <td>${renderDueDateCell(t)}</td>
       <td>${renderEvidenceLinks(linkBukti, prokerId, namaTugas)}</td>
       <td>${catatanHTML}</td>
       <td>${actionsHTML}</td>
@@ -673,14 +782,64 @@ function taskRow(t) {
   `;
 }
 
-function renderTasksView(mode) {
+function getFilteredSortedTasks(mode) {
   const isCross = mode === "cross";
   const rawTasks = globalData.tasks || [];
-  const filteredTasks = rawTasks.filter(t => {
+  const q = String(taskQuery || "").trim().toLowerCase();
+
+  const filtered = rawTasks.filter(t => {
     const scopeType = getProkerScopeType(t);
-    return isCross ? (scopeType === "regional" || scopeType === "komisariat") : scopeType === "local";
+    const matchScope = isCross ? (scopeType === "regional" || scopeType === "komisariat") : scopeType === "local";
+    if (!matchScope) return false;
+
+    const status = t.status || "Belum Mulai";
+    if (taskStatusFilter !== "all" && status !== taskStatusFilter) return false;
+
+    if (q) {
+      const prokerId = t.iDProker || t.idProker || t.IDProker || t.id || "";
+      const namaTugas = t.namaProgramKerja || t.namaProker || t.namaTugas || t.nama || "";
+      const picTugas = t.pIC || t.penanggungJawab || t.pj || "";
+      const matchesQuery = [prokerId, namaTugas, picTugas].some(v => String(v || "").toLowerCase().includes(q));
+      if (!matchesQuery) return false;
+    }
+
+    return true;
   });
 
+  return sortTasks(filtered, prokerSortOption);
+}
+
+function taskTableRows(mode) {
+  const isCross = mode === "cross";
+  const sortedTasks = getFilteredSortedTasks(mode);
+  if (sortedTasks.length > 0) {
+    return sortedTasks.map(taskRow).join("");
+  }
+
+  const divLabel = DIVISION_LABELS[currentDivision] || currentDivision;
+  const hasFilter = Boolean(String(taskQuery || "").trim()) || taskStatusFilter !== "all";
+  const emptyText = hasFilter
+    ? "Tidak ada proker yang cocok dengan pencarian atau filter status."
+    : (isCross
+      ? "Belum ada proker Regional atau Komisariat terdaftar."
+      : `Belum ada proker lokal terdaftar untuk divisi ${esc(divLabel)}.`);
+  return `<tr><td colspan="10" class="empty-cell">${emptyText}</td></tr>`;
+}
+
+function onTaskSearch(value) {
+  taskQuery = value;
+  const tbody = $("#tasksTableBody");
+  if (tbody) tbody.innerHTML = taskTableRows(currentPage === "tasks-cross" ? "cross" : "local");
+}
+
+function onTaskStatusFilter(value) {
+  taskStatusFilter = value || "all";
+  const tbody = $("#tasksTableBody");
+  if (tbody) tbody.innerHTML = taskTableRows(currentPage === "tasks-cross" ? "cross" : "local");
+}
+
+function renderTasksView(mode) {
+  const isCross = mode === "cross";
   const allowedSorts = isCross
     ? ["default", "regional-komisariat", "komisariat-regional", "progres-desc", "progres-asc"]
     : ["default", "progres-desc", "progres-asc"];
@@ -688,12 +847,9 @@ function renderTasksView(mode) {
     prokerSortOption = "default";
   }
 
-  const sortedTasks = sortTasks(filteredTasks, prokerSortOption);
-  const rows = sortedTasks.map(taskRow).join("");
-
-  const roleLower = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : "";
-  const isAdmin = roleLower.includes("admin");
-  const isKoord = roleLower.includes("koordinator") || roleLower.includes("kord");
+  const rows = taskTableRows(mode);
+  const isAdmin = isCurrentUserAdmin();
+  const isKoord = isCurrentUserKoord();
 
   let addBtn = "";
   if (isAdmin || isKoord) {
@@ -717,7 +873,7 @@ function renderTasksView(mode) {
   const sortControls = `
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <div style="display:flex;align-items:center;gap:6px">
-        <label for="prokerSortSelect" style="font-size:0.82em;font-weight:600;color:var(--text-muted);white-space:nowrap;">Urutan:</label>
+        <label for="prokerSortSelect" style="font-size:0.82em;font-weight:600;color:var(--muted);white-space:nowrap;">Urutan:</label>
         <select id="prokerSortSelect" class="select" onchange="handleSortProker(this.value)" style="padding:6px 10px;font-size:0.85em;border-radius:6px;">
           ${sortOptionsHTML}
         </select>
@@ -736,14 +892,21 @@ function renderTasksView(mode) {
         <strong>Catatan Cakupan:</strong> Proker <strong>Regional</strong> dan <strong>Komisariat (Global)</strong> ditampilkan lintas divisi untuk pemantauan bersama, dan bukan otomatis menjadi tanggung jawab khusus divisi yang sedang dipilih.
       </div>`
     : "";
-  const emptyText = isCross
-    ? "Belum ada proker Regional atau Komisariat terdaftar."
-    : `Belum ada proker lokal terdaftar untuk divisi ${esc(divLabel)}.`;
 
   return `
     ${head("MONITORING TUGAS", pageTitle, pageSub, sortControls)}
     <section class="panel">
       ${noticeHTML}
+      <div class="toolbar">
+        <input id="taskSearch" type="search" placeholder="Cari ID, nama tugas, atau PIC..." value="${esc(taskQuery)}" oninput="onTaskSearch(this.value)" autocomplete="off">
+        <select id="taskStatusFilter" aria-label="Filter status proker" onchange="onTaskStatusFilter(this.value)">
+          <option value="all" ${taskStatusFilter === 'all' ? 'selected' : ''}>Semua Status</option>
+          <option value="Belum Mulai" ${taskStatusFilter === 'Belum Mulai' ? 'selected' : ''}>Belum Mulai</option>
+          <option value="Proses" ${taskStatusFilter === 'Proses' ? 'selected' : ''}>Proses</option>
+          <option value="Terkendala" ${taskStatusFilter === 'Terkendala' ? 'selected' : ''}>Terkendala</option>
+          <option value="Selesai" ${taskStatusFilter === 'Selesai' ? 'selected' : ''}>Selesai</option>
+        </select>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -760,7 +923,7 @@ function renderTasksView(mode) {
               <th>Aksi</th>
             </tr>
           </thead>
-          <tbody>${rows || `<tr><td colspan="10" class="empty-cell">${emptyText}</td></tr>`}</tbody>
+          <tbody id="tasksTableBody">${rows}</tbody>
         </table>
       </div>
     </section>
@@ -871,7 +1034,7 @@ function memberDetailPage() {
   if (!m) return membersPage();
 
   const divKey = isMe ? m.divisionKey : getMemberDivisionKey(m);
-  const backBtn = `<button class="btn btn-light" data-page="${isMe ? 'overview' : 'members'}">? Kembali</button>`;
+  const backBtn = `<button class="btn btn-light" data-page="${isMe ? 'overview' : 'members'}">← Kembali</button>`;
   const namaPanggilan = m.panggilan || m.namaPanggilan || String(m.namaLengkap || m.nama || "").split(' ')[0];
 
   const roleLower = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : "";
@@ -951,35 +1114,39 @@ function memberDetailPage() {
   };
 
   let initialTbodyHTML = `<tr><td colspan="3" style="text-align:center; padding: 30px;"><em>Memuat riwayat poin...</em></td></tr>`;
-  const cachedTracker = sessionStorage.getItem(cacheKeyTracker);
-  if (cachedTracker) {
-    try {
-      const parsedTracker = JSON.parse(cachedTracker);
-      if (parsedTracker && parsedTracker.status === "success" && Array.isArray(parsedTracker.data)) {
-        window.currentTrackerData = parsedTracker.data;
-        initialTbodyHTML = renderTrackerRows(parsedTracker.data);
-      }
-    } catch(e) {}
-  }
+  if (isGuest()) {
+    initialTbodyHTML = `<tr><td colspan="3" class="empty-cell">Silakan login dengan akun GenBI untuk melihat riwayat keaktifan.</td></tr>`;
+  } else {
+    const cachedTracker = sessionStorage.getItem(cacheKeyTracker);
+    if (cachedTracker) {
+      try {
+        const parsedTracker = JSON.parse(cachedTracker);
+        if (parsedTracker && parsedTracker.status === "success" && Array.isArray(parsedTracker.data)) {
+          window.currentTrackerData = parsedTracker.data;
+          initialTbodyHTML = renderTrackerRows(parsedTracker.data);
+        }
+      } catch(e) {}
+    }
 
-  const thisSession = sessionGeneration;
-  const currentMemberId = selectedMemberId;
-  fetch(`${API_URL}?action=getTracker&division=${encodeURIComponent(divKey)}&nickname=${encodeURIComponent(namaPanggilan)}${idToken ? '&idToken=' + idToken : ''}`)
-    .then(r => r.json())
-    .then(res => {
-      if (thisSession !== sessionGeneration || isGuest()) return;
-      try { sessionStorage.setItem(cacheKeyTracker, JSON.stringify(res)); } catch(e) {}
-      if (currentPage === "member-detail" && selectedMemberId === currentMemberId) {
-        updateTrackerDOM(res);
-      }
-    })
-    .catch(() => {
-      if (thisSession !== sessionGeneration || isGuest()) return;
-      if (currentPage === "member-detail" && selectedMemberId === currentMemberId && !cachedTracker) {
-        const tbody = $("#trackerTableBody");
-        if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="empty-cell">Gagal memuat riwayat. Periksa koneksi.</td></tr>`;
-      }
-    });
+    const thisSession = sessionGeneration;
+    const currentMemberId = selectedMemberId;
+    fetch(`${API_URL}?action=getTracker&division=${encodeURIComponent(divKey)}&nickname=${encodeURIComponent(namaPanggilan)}${idToken ? '&idToken=' + idToken : ''}`)
+      .then(r => r.json())
+      .then(res => {
+        if (thisSession !== sessionGeneration || isGuest()) return;
+        try { sessionStorage.setItem(cacheKeyTracker, JSON.stringify(res)); } catch(e) {}
+        if (currentPage === "member-detail" && selectedMemberId === currentMemberId) {
+          updateTrackerDOM(res);
+        }
+      })
+      .catch(() => {
+        if (thisSession !== sessionGeneration || isGuest()) return;
+        if (currentPage === "member-detail" && selectedMemberId === currentMemberId && !cachedTracker) {
+          const tbody = $("#trackerTableBody");
+          if (tbody) tbody.innerHTML = `<tr><td colspan="3" class="empty-cell">Gagal memuat riwayat. Periksa koneksi.</td></tr>`;
+        }
+      });
+  }
 
   let addTrackerBtnHTML = "";
   if (canManageTracker) {
@@ -1470,7 +1637,10 @@ function handleSaveTracker(e) {
   };
 
   sendPostPayload(payload).then((res) => {
-    if (res && currentPage === "member-detail") go("member-detail");
+    if (res) {
+      try { sessionStorage.removeItem(`genbi_tracker_${ctx.divKey}_${ctx.nickname}`); } catch (err) {}
+      if (currentPage === "member-detail") go("member-detail");
+    }
   }).catch(() => {});
 }
 
@@ -1493,7 +1663,10 @@ function deleteTrackerRow(divKey, nickname, rowId) {
     rowId: rowId
   };
   sendPostPayload(payload).then((res) => {
-    if (res && currentPage === "member-detail") go("member-detail");
+    if (res) {
+      try { sessionStorage.removeItem(`genbi_tracker_${divKey}_${nickname}`); } catch (err) {}
+      if (currentPage === "member-detail") go("member-detail");
+    }
   }).catch(() => {});
 }
 
