@@ -75,6 +75,19 @@ function isCrossDivisionProkerId(id) {
   return isRegionalProkerId(id) || isKomisariatProkerId(id);
 }
 
+function isLocalIntiProkerId(id) {
+  if (!id) return false;
+  return /^PI\d/i.test(String(id).trim());
+}
+
+function canEditProker(prokerId, isCrossScope) {
+  if (isGuest()) return false;
+  if (isCurrentUserAdmin() || isCurrentUserAudit()) return true;
+  const isLocalInti = !isCrossScope && (isLocalIntiProkerId(prokerId) || currentDivision === "inti");
+  if (isLocalInti && currentUser.divisionKey !== "inti") return false;
+  return isCrossScope || currentUser.divisionKey === currentDivision;
+}
+
 function getProkerScopeType(t) {
   const prokerId = t.iDProker || t.idProker || t.IDProker || t.id || "";
   if (t.scope === "regional" || isRegionalProkerId(prokerId)) return "regional";
@@ -742,8 +755,8 @@ function taskRow(t) {
   // Audit: boleh mengedit KPI di seluruh divisi, tidak menghapus proker.
   // Koordinator: boleh mengedit proker divisinya & proker terpusat (Regional/Komisariat).
   //              HANYA boleh menghapus proker lokal divisinya sendiri (TIDAK boleh menghapus Regional/Komisariat).
-  // Member: hanya melihat (read-only).
-  const canEdit = isAdmin || isAudit || (isKoord && (isCrossScope || currentUser.divisionKey === currentDivision));
+  // Member: boleh mengedit proker divisinya & proker terpusat (Regional/Komisariat), tanpa hapus/tambah/ubah tenggat.
+  const canEdit = canEditProker(prokerId, isCrossScope);
   const canDelete = isAdmin || (isKoord && !isCrossScope && currentUser.divisionKey === currentDivision);
 
   let actionsHTML = "-";
@@ -1305,8 +1318,7 @@ function openUploadModal(idProker) {
 
   const isAdmin = isCurrentUserAdmin();
   const isAudit = isCurrentUserAudit();
-  const isKoord = isCurrentUserKoord();
-  const canManage = isAdmin || isAudit || (isKoord && (isCrossScope || currentUser.divisionKey === currentDivision));
+  const canManage = canEditProker(idProker, isCrossScope);
   if (!canManage) {
     toast("Akses ditolak: Anda tidak memiliki hak untuk mengedit proker ini.");
     return;
@@ -1445,14 +1457,12 @@ function handleDeleteProker(idProker, scope) {
 async function handleSaveProker(e) {
   e.preventDefault();
   const idProker = $("#formProkerId").value;
+  const task = globalData.tasks.find(t => String(t.iDProker || t.idProker || t.id) === String(idProker));
   const isRegional = isRegionalProkerId(idProker);
   const isKomisariat = isKomisariatProkerId(idProker);
-  const isCrossScope = isRegional || isKomisariat;
+  const isCrossScope = isRegional || isKomisariat || (task && (task.scope === "regional" || task.scope === "komisariat" || task.scope === "global"));
 
-  const isAdmin = isCurrentUserAdmin();
-  const isAudit = isCurrentUserAudit();
-  const isKoord = isCurrentUserKoord();
-  const canManage = isAdmin || isAudit || (isKoord && (isCrossScope || currentUser.divisionKey === currentDivision));
+  const canManage = canEditProker(idProker, isCrossScope);
   if (!canManage) {
     toast("Akses ditolak: Anda tidak memiliki hak untuk mengedit proker ini.");
     return;
