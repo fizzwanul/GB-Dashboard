@@ -933,11 +933,13 @@ function renderTasksView(mode) {
   const pageSub = isCross
     ? "Pantau program kerja Regional dan Komisariat (Global) lintas divisi."
     : `Pantau program kerja lokal divisi ${divLabel}, progres, bukti, dan catatan situasi khusus.`;
+  const buktiNotice = `<strong>Catatan Bukti:</strong> Pengiriman bukti setidaknya mencakup dua hal: <strong>siapa yang terlibat</strong> dan <strong>bukti hasilnya</strong>.`;
   const noticeHTML = isCross
     ? `<div class="notice">
-        <strong>Catatan Cakupan:</strong> Proker <strong>Regional</strong> dan <strong>Komisariat (Global)</strong> ditampilkan lintas divisi untuk pemantauan bersama, dan bukan otomatis menjadi tanggung jawab khusus divisi yang sedang dipilih.
+        <div><strong>Catatan Cakupan:</strong> Proker <strong>Regional</strong> dan <strong>Komisariat (Global)</strong> ditampilkan lintas divisi untuk pemantauan bersama, dan bukan otomatis menjadi tanggung jawab khusus divisi yang sedang dipilih.</div>
+        <div style="margin-top:6px">${buktiNotice}</div>
       </div>`
-    : "";
+    : `<div class="notice">${buktiNotice}</div>`;
 
   return `
     ${head("MONITORING TUGAS", pageTitle, pageSub, sortControls)}
