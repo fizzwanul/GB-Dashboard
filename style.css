@@ -68,20 +68,32 @@
 .tasks-table td:last-child:not(.empty-cell) {
   position: sticky;
   right: 0;
-  box-shadow: inset 1px 0 0 var(--line), -6px 0 12px -6px rgba(16, 29, 51, 0.12);
+  box-shadow: inset 1px 0 0 #d5e0ee, -10px 0 18px -6px rgba(16, 29, 51, 0.22), -3px 0 6px -2px rgba(16, 29, 51, 0.12);
 }
 
 .tasks-table th:last-child {
-  background: #f5f8fc;
+  background: #eef3fa;
   z-index: 3;
 }
 
 .tasks-table td:last-child:not(.empty-cell) {
-  background: #fff;
+  background: #f9fbff;
   z-index: 2;
 }
 
 .tasks-table td.empty-cell {
   position: static;
   max-width: none;
+}
+
+.mini-btn-edit {
+  background: #eaf1ff;
+  border-color: #bfd4ff;
+  color: #1d4ed8;
+  font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.mini-btn-edit:hover {
+  background: #dbe8ff;
 }

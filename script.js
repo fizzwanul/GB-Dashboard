@@ -773,7 +773,7 @@ function taskRow(t) {
   let actionsHTML = "-";
   if (canEdit || canDelete) {
     const scopeVal = isRegional ? "regional" : (isKomisariat ? "komisariat" : "local");
-    const editBtn = canEdit ? `<button class="mini-btn" onclick="openUploadModal('${esc(prokerId)}')">Edit</button>` : "";
+    const editBtn = canEdit ? `<button class="mini-btn mini-btn-edit" onclick="openUploadModal('${esc(prokerId)}')">Edit</button>` : "";
     const deleteBtn = canDelete ? `<button class="mini-btn" style="background:#fce8e8;color:#d32f2f;" onclick="handleDeleteProker('${esc(prokerId)}', '${scopeVal}')">Hapus</button>` : "";
     actionsHTML = `
       <div style="display:flex;align-items:center;gap:4px">
