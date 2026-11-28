@@ -556,13 +556,16 @@ function taskRow(t) {
     `;
   }
 
+  const scopeType = getProkerScopeType(t);
   let scopeBadge = "";
-  if (isRegional) {
-    scopeBadge = ' <span class="badge badge-purple" style="font-size:0.7em">Regional</span>';
-  } else if (isKomisariat) {
-    scopeBadge = ' <span class="badge badge-blue" style="font-size:0.7em">Komisariat</span>';
+  if (scopeType === "regional") {
+    scopeBadge = '<span class="badge badge-purple">Regional</span>';
+  } else if (scopeType === "komisariat") {
+    scopeBadge = '<span class="badge badge-blue">Komisariat (Global)</span>';
   } else {
-    scopeBadge = ' <span class="badge badge-gray" style="font-size:0.7em">Lokal</span>';
+    const rawDiv = String(t.divisi || currentDivision || "").trim();
+    const localDivLabel = DIVISION_LABELS[rawDiv.toLowerCase()] || rawDiv || DIVISION_LABELS[currentDivision] || currentDivision;
+    scopeBadge = `<span class="badge badge-gray">Lokal · ${esc(localDivLabel)}</span>`;
   }
 
   if (!window._prokerNotes) window._prokerNotes = {};
@@ -590,9 +593,9 @@ function taskRow(t) {
 
   return `
     <tr>
-      <td><strong>${esc(prokerId)}</strong>${scopeBadge}</td>
+      <td><strong>${esc(prokerId)}</strong></td>
       <td>${esc(namaTugas)}</td>
-      <td>${esc(t.divisi || currentDivision)}</td>
+      <td>${scopeBadge}</td>
       <td>${esc(picTugas)}</td>
       <td>${badge(t.status || "Belum Mulai")}</td>
       <td>
@@ -642,13 +645,16 @@ function tasksPage() {
   return `
     ${head("DATA & MONITORING", "Monitoring Tugas", "Pantau tugas, progres, bukti, dan catatan situasi khusus.", sortControls)}
     <section class="panel">
+      <div class="notice">
+        <strong>Catatan Cakupan:</strong> Proker <strong>Regional</strong> dan <strong>Komisariat (Global)</strong> ditampilkan lintas divisi untuk pemantauan bersama, dan bukan otomatis menjadi tanggung jawab khusus divisi yang sedang dipilih.
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>ID</th>
               <th>Nama Tugas</th>
-              <th>Divisi</th>
+              <th>Cakupan</th>
               <th>Penanggung Jawab</th>
               <th>Status</th>
               <th>Progres</th>
