@@ -246,6 +246,7 @@ async function handleCredentialResponse(response) {
       selectedMemberId = null;
       taskQuery = "";
       taskStatusFilter = "all";
+      window._activeTrackerMember = null;
       if (window.currentTrackerData) window.currentTrackerData = [];
 
       currentUser = res.user;
@@ -310,6 +311,7 @@ function handleLogout() {
   currentFetchDivision = null;
   isFetching = false;
   globalData = { members: [], tasks: [], dashboard: [], allMembers: [] };
+  window._activeTrackerMember = null;
   if (window.currentTrackerData) window.currentTrackerData = [];
 
   toast("Anda telah keluar.");
@@ -491,6 +493,28 @@ async function fetchDivisionData() {
   }
 }
 
+function handleRefreshData() {
+  if (isFetching) {
+    toast("Sedang memuat data, harap tunggu...");
+    return;
+  }
+
+  if (isGuest()) {
+    try { sessionStorage.removeItem("genbi_cache_all_members"); } catch (e) {}
+    toast("Memuat ulang daftar anggota...");
+    fetchAllMembers();
+    return;
+  }
+
+  try { sessionStorage.removeItem(`genbi_cache_${currentDivision}`); } catch (e) {}
+  if (currentPage === "member-detail" && window._activeTrackerMember) {
+    const { divKey, nickname } = window._activeTrackerMember;
+    try { sessionStorage.removeItem(`genbi_tracker_${divKey}_${nickname}`); } catch (e) {}
+  }
+  toast("Memuat ulang data...");
+  fetchDivisionData();
+}
+
 // === 3. HELPER TAMPILAN ===
 function esc(v = "") {
   return String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -513,7 +537,7 @@ function stat(label, value, icon, color, foot = "") {
 }
 
 function badge(status) {
-  let cls = status === "Selesai" ? "green" : status === "Proses" ? "orange" : "gray";
+  let cls = status === "Selesai" ? "green" : status === "Proses" ? "orange" : status === "Terkendala" ? "red" : "gray";
   return `<span class="badge badge-${cls}">${esc(status || "—")}</span>`;
 }
 
@@ -743,7 +767,7 @@ function taskRow(t) {
   const rawCatatan = t.catatan || t.Catatan || "";
   const cleanCatatan = String(rawCatatan).trim();
   if (cleanCatatan && cleanCatatan !== "-" && cleanCatatan !== "—" && cleanCatatan.toLowerCase() !== "null") {
-    window._prokerNotes[prokerId] = cleanCatatan;
+    window._prokerNotes[prokerId] = { title: namaTugas, raw: cleanCatatan };
     const isMultiLine = cleanCatatan.includes("\n");
     const isLong = cleanCatatan.length > 45;
 
@@ -753,7 +777,7 @@ function taskRow(t) {
       catatanHTML = `
         <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">
           <span>${esc(snippet)}</span>
-          <button class="mini-btn" type="button" style="padding:3px 7px;font-size:10px;" onclick="openNoteModal('${esc(prokerId)}', '${esc(namaTugas)}')">Cek Catatan</button>
+          <button class="mini-btn" type="button" style="padding:3px 7px;font-size:10px;" onclick="openNoteModal('${esc(prokerId)}')">Cek Catatan</button>
         </div>
       `;
     } else {
@@ -1036,10 +1060,10 @@ function memberDetailPage() {
   const divKey = isMe ? m.divisionKey : getMemberDivisionKey(m);
   const backBtn = `<button class="btn btn-light" data-page="${isMe ? 'overview' : 'members'}">← Kembali</button>`;
   const namaPanggilan = m.panggilan || m.namaPanggilan || String(m.namaLengkap || m.nama || "").split(' ')[0];
+  window._activeTrackerMember = { divKey, nickname: namaPanggilan };
 
-  const roleLower = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : "";
-  const isAdmin = roleLower.includes("admin");
-  const isAudit = roleLower.includes("audit");
+  const isAdmin = isCurrentUserAdmin();
+  const isAudit = isCurrentUserAudit();
   // Hanya Admin dan Audit yang memiliki hak untuk mengelola tracker
   const canManageTracker = isAdmin || isAudit;
   // Hanya Admin dan Audit yang dapat melihat nominal poin per aktivitas (disembunyikan untuk Member biasa)
@@ -1061,8 +1085,8 @@ function memberDetailPage() {
       if (canManageTracker && t.rowId) {
         actionBtns = `
           <div style="display:flex;gap:4px">
-            <button class="mini-btn" onclick="openTrackerModal('edit', '${divKey}', '${esc(namaPanggilan)}', ${t.rowId}, ${idx})">Edit</button>
-            <button class="mini-btn" style="background:#fce8e8;color:#d32f2f;" onclick="deleteTrackerRow('${divKey}', '${esc(namaPanggilan)}', ${t.rowId})">Hapus</button>
+            <button class="mini-btn" onclick="openTrackerModal('edit', ${t.rowId}, ${idx})">Edit</button>
+            <button class="mini-btn" style="background:#fce8e8;color:#d32f2f;" onclick="deleteTrackerRow(${t.rowId})">Hapus</button>
           </div>
         `;
       }
@@ -1084,7 +1108,7 @@ function memberDetailPage() {
   };
 
   const updateTrackerDOM = (res) => {
-    if (res.totalPoin !== undefined) {
+    if (canSeePoin && res.totalPoin !== undefined) {
       const totalPoin = Number(res.totalPoin) || 0;
       const statusText = res.statusEvaluasi || "Belum memenuhi";
       const statusColor = statusText === "Memenuhi" ? "#15966a" : (totalPoin > 0 ? "#e88a22" : "#71819a");
@@ -1113,6 +1137,9 @@ function memberDetailPage() {
     }
   };
 
+  let initialPointsText = "—";
+  let initialEvalStatus = "Memuat evaluasi...";
+  let initialEvalColor = "var(--muted)";
   let initialTbodyHTML = `<tr><td colspan="3" style="text-align:center; padding: 30px;"><em>Memuat riwayat poin...</em></td></tr>`;
   if (isGuest()) {
     initialTbodyHTML = `<tr><td colspan="3" class="empty-cell">Silakan login dengan akun GenBI untuk melihat riwayat keaktifan.</td></tr>`;
@@ -1124,6 +1151,12 @@ function memberDetailPage() {
         if (parsedTracker && parsedTracker.status === "success" && Array.isArray(parsedTracker.data)) {
           window.currentTrackerData = parsedTracker.data;
           initialTbodyHTML = renderTrackerRows(parsedTracker.data);
+          if (canSeePoin && parsedTracker.totalPoin !== undefined) {
+            const totalPoin = Number(parsedTracker.totalPoin) || 0;
+            initialPointsText = `${totalPoin} Poin`;
+            initialEvalStatus = parsedTracker.statusEvaluasi || "Belum memenuhi";
+            initialEvalColor = initialEvalStatus === "Memenuhi" ? "#15966a" : (totalPoin > 0 ? "#e88a22" : "#71819a");
+          }
         }
       } catch(e) {}
     }
@@ -1150,8 +1183,19 @@ function memberDetailPage() {
 
   let addTrackerBtnHTML = "";
   if (canManageTracker) {
-    addTrackerBtnHTML = `<button class="btn btn-primary" style="margin-top:10px" onclick="openTrackerModal('add', '${divKey}', '${esc(namaPanggilan)}')">+ Tambah Riwayat</button>`;
+    addTrackerBtnHTML = `<button class="btn btn-primary" style="margin-top:10px" onclick="openTrackerModal('add')">+ Tambah Riwayat</button>`;
   }
+
+  const poinCardHTML = canSeePoin ? `
+      <article class="stat-card">
+        <div class="stat-top">
+          <span class="stat-label">Total Poin &amp; Evaluasi</span>
+          <span class="stat-icon orange">★</span>
+        </div>
+        <div class="stat-value" id="progressText">${esc(initialPointsText)}</div>
+        <div class="stat-foot" id="progressStatus" style="color:${initialEvalColor};font-weight:600;">${esc(initialEvalStatus)}</div>
+      </article>
+  ` : "";
 
   return `
     ${head("MONITORING ANGGOTA", "Detail Anggota", `Profil dan riwayat keaktifan ${esc(m.namaLengkap || m.nama)}.`, backBtn)}
@@ -1171,6 +1215,7 @@ function memberDetailPage() {
 
       ${stat("Divisi", esc(m.divisi || DIVISION_LABELS[divKey] || divKey), "▣", "purple", "Divisi aktif")}
       ${stat("Role / Jabatan", esc(m.role || m.jabatan || "Anggota"), "✦", "green", "Posisi kepengurusan")}
+      ${poinCardHTML}
     </div>
 
     <section class="panel">
@@ -1200,16 +1245,16 @@ function memberDetailPage() {
 }
 
 // === 6. MODAL UPLOAD LINK & TAMBAH PROKER ===
-function openNoteModal(prokerId, namaTugas) {
+function openNoteModal(prokerId) {
   const modal = $("#noteDetailModal");
   if (!modal) return;
-  const note = (window._prokerNotes && window._prokerNotes[prokerId]) || "Tidak ada catatan.";
+  const entry = (window._prokerNotes && window._prokerNotes[prokerId]) || { title: prokerId, raw: "Tidak ada catatan." };
   const eyebrowEl = $("#noteModalEyebrow");
   const titleEl = $("#noteModalTitle");
   const bodyEl = $("#noteModalBody");
   if (eyebrowEl) eyebrowEl.textContent = "CATATAN PROKER";
-  if (titleEl) titleEl.textContent = `Catatan: ${namaTugas} (${prokerId})`;
-  if (bodyEl) bodyEl.textContent = note;
+  if (titleEl) titleEl.textContent = `Catatan: ${entry.title || prokerId} (${prokerId})`;
+  if (bodyEl) bodyEl.textContent = entry.raw || "Tidak ada catatan.";
   modal.showModal();
 }
 
@@ -1419,7 +1464,6 @@ async function handleSaveProker(e) {
     submitBtn.textContent = "Menyimpan...";
   }
 
-  const canEditTenggat = isAdmin || isAudit;
   const payload = {
     action: "uploadEvidence",
     division: currentDivision,
@@ -1569,14 +1613,18 @@ initApp();
 // === TRACKER CRUD FUNCTIONS ===
 window.currentTrackerContext = {};
 
-function openTrackerModal(action, divKey, nickname, rowId = null, dataIdx = null) {
-  const roleLower = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : "";
-  const isAdmin = roleLower.includes("admin");
-  const isAudit = roleLower.includes("audit");
-  if (!isAdmin && !isAudit) {
+function openTrackerModal(action, rowId = null, dataIdx = null) {
+  if (!isCurrentUserAdmin() && !isCurrentUserAudit()) {
     toast("Akses ditolak: Hanya Admin dan Audit yang memiliki hak untuk mengelola riwayat keaktifan.");
     return;
   }
+
+  const activeMember = window._activeTrackerMember;
+  if (!activeMember || !activeMember.divKey || !activeMember.nickname) {
+    toast("Data anggota tracker tidak ditemukan.");
+    return;
+  }
+  const { divKey, nickname } = activeMember;
 
   window.currentTrackerContext = { action, divKey, nickname, rowId };
   $("#trackerModalTitle").textContent = action === "add" ? "Tambah Riwayat" : "Edit Riwayat";
@@ -1610,10 +1658,7 @@ function openTrackerModal(action, divKey, nickname, rowId = null, dataIdx = null
 
 function handleSaveTracker(e) {
   e.preventDefault();
-  const roleLower = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : "";
-  const isAdmin = roleLower.includes("admin");
-  const isAudit = roleLower.includes("audit");
-  if (!isAdmin && !isAudit) {
+  if (!isCurrentUserAdmin() && !isCurrentUserAudit()) {
     toast("Akses ditolak: Hanya Admin dan Audit yang memiliki hak untuk mengelola riwayat keaktifan.");
     return;
   }
@@ -1644,14 +1689,18 @@ function handleSaveTracker(e) {
   }).catch(() => {});
 }
 
-function deleteTrackerRow(divKey, nickname, rowId) {
-  const roleLower = currentUser && currentUser.role ? String(currentUser.role).toLowerCase() : "";
-  const isAdmin = roleLower.includes("admin");
-  const isAudit = roleLower.includes("audit");
-  if (!isAdmin && !isAudit) {
+function deleteTrackerRow(rowId) {
+  if (!isCurrentUserAdmin() && !isCurrentUserAudit()) {
     toast("Akses ditolak: Hanya Admin dan Audit yang memiliki hak untuk mengelola riwayat keaktifan.");
     return;
   }
+
+  const activeMember = window._activeTrackerMember;
+  if (!activeMember || !activeMember.divKey || !activeMember.nickname) {
+    toast("Data anggota tracker tidak ditemukan.");
+    return;
+  }
+  const { divKey, nickname } = activeMember;
 
   if (!confirm("Hapus baris riwayat ini? Tindakan ini tidak dapat dibatalkan.")) return;
   toast("Menghapus riwayat...");
@@ -1669,18 +1718,3 @@ function deleteTrackerRow(divKey, nickname, rowId) {
     }
   }).catch(() => {});
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

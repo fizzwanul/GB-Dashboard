@@ -35,6 +35,7 @@
       <header class="topbar">
         <button class="mobile-menu" id="menuBtn" aria-label="Buka menu">☰</button>
         <div class="top-actions">
+          <button class="btn btn-light" id="refreshDataBtn" type="button" onclick="handleRefreshData()" title="Muat ulang data terbaru" style="padding: 6px 10px; white-space: nowrap;">↻ Muat Ulang</button>
           <div id="googleLoginBtn"></div>
           <div id="userProfile" style="display:none; align-items: center; gap: 10px;">
             <div id="userAvatar" class="avatar" style="cursor:pointer; flex-shrink: 0;" onclick="openMyProfile()" title="Detail Keanggotaan"></div>
@@ -145,7 +146,7 @@
         <p class="eyebrow">MONITORING PROKER</p>
         <h2 id="modalProkerTitle">Update Proker</h2>
       </div>
-      <button class="icon-btn" type="button" onclick="document.getElementById('uploadModal').close()">×</button>
+      <button class="icon-btn" type="button" onclick="document.getElementById('uploadModal').close()">✕</button>
     </div>
     <form id="prokerForm" onsubmit="handleSaveProker(event)">
       <input type="hidden" id="formProkerId">
