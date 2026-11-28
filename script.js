@@ -88,6 +88,17 @@ function canEditProker(prokerId, isCrossScope) {
   return isCrossScope || currentUser.divisionKey === currentDivision;
 }
 
+function canAddProker(modeOrScope) {
+  if (isGuest() || isCurrentUserAudit()) return false;
+  if (isCurrentUserAdmin()) return true;
+  const target = modeOrScope || (currentPage === "tasks-cross" ? "cross" : "local");
+  const isCrossMode = target === "cross" || target === "regional" || target === "komisariat" || target === "global";
+  if (!isCrossMode) {
+    return currentUser.divisionKey === currentDivision;
+  }
+  return true;
+}
+
 function getProkerScopeType(t) {
   const prokerId = t.iDProker || t.idProker || t.IDProker || t.id || "";
   if (t.scope === "regional" || isRegionalProkerId(prokerId)) return "regional";
@@ -885,11 +896,9 @@ function renderTasksView(mode) {
   }
 
   const rows = taskTableRows(mode);
-  const isAdmin = isCurrentUserAdmin();
-  const isKoord = isCurrentUserKoord();
 
   let addBtn = "";
-  if (isAdmin || isKoord) {
+  if (canAddProker(mode)) {
     addBtn = `<button class="btn btn-primary" onclick="handleAddProkerPrompt()">+ Tambah Proker Baru</button>`;
   }
 
@@ -945,7 +954,7 @@ function renderTasksView(mode) {
         </select>
       </div>
       <div class="table-wrap">
-        <table>
+        <table class="tasks-table">
           <thead>
             <tr>
               <th>ID</th>
@@ -1360,10 +1369,8 @@ function openUploadModal(idProker) {
 }
 
 function handleAddProkerPrompt() {
-  const isAdmin = isCurrentUserAdmin();
-  const isKoord = isCurrentUserKoord();
-  if (!isAdmin && !isKoord) {
-    toast("Akses ditolak: Hanya Admin dan Koordinator yang dapat menambah program kerja.");
+  if (!canAddProker()) {
+    toast("Akses ditolak: Anda tidak memiliki izin untuk menambah program kerja di cakupan ini.");
     return;
   }
   $("#addProkerForm")?.reset();
@@ -1382,22 +1389,20 @@ function handleAddProkerPrompt() {
   }
   const scopeContainer = $("#addProkerScopeContainer");
   if (scopeContainer) {
-    scopeContainer.style.display = (isAdmin || isKoord) ? "block" : "none";
+    scopeContainer.style.display = canAddProker() ? "block" : "none";
   }
   $("#addProkerModal")?.showModal();
 }
 
 function submitAddProker(e) {
   e.preventDefault();
-  const isAdmin = isCurrentUserAdmin();
-  const isKoord = isCurrentUserKoord();
-  if (!isAdmin && !isKoord) {
-    toast("Akses ditolak: Hanya Admin dan Koordinator yang dapat menambah program kerja.");
+  const scope = $("#addProkerScope") ? $("#addProkerScope").value : "local";
+  if (!canAddProker() || !canAddProker(scope)) {
+    toast("Akses ditolak: Anda tidak memiliki izin untuk menambah program kerja di cakupan ini.");
     return;
   }
 
   const namaProker = $("#addProkerName").value.trim();
-  const scope = $("#addProkerScope") ? $("#addProkerScope").value : "local";
   const pic = $("#addProkerPic") ? $("#addProkerPic").value.trim() : "-";
   const tenggat = $("#addProkerTenggat") ? $("#addProkerTenggat").value : "";
 
